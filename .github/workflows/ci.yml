@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start services (builds automatically)
+        run: docker compose up -d
+
+      - name: Wait for backend to be ready
+        run: |
+          timeout 300s bash -c 'while ! curl -s http://localhost:8080/metrics > /dev/null; do echo "Waiting for backend build and start..."; sleep 2; done'
+          echo "Backend is up and running!"
+
+      - name: Run tests
+        run: make test
+
+      - name: Print backend logs on failure
+        if: failure()
+        run: docker compose logs taxi-backend
+  
