@@ -1,0 +1,61 @@
+components_manager:
+  coro_pool:
+    initial_size: 500
+    max_size: 1000
+  task_processors:
+    main-task-processor:
+      worker_threads: 4
+      thread_name: main-worker
+    fs-task-processor:
+      worker_threads: 2
+      thread_name: fs-worker
+  default_task_processor: main-task-processor
+  components:
+    server:
+      listener:
+        port: 8080
+        task_processor: main-task-processor
+    handler-ping:
+      path: /ping
+      method: GET
+      task_processor: main-task-processor
+    logging:
+      fs-task-processor: fs-task-processor
+      loggers:
+        default:
+          file_path: "@stderr"
+          level: info
+          overflow_behavior: discard
+
+    testsuite-support:
+    dns-client:
+      fs-task-processor: fs-task-processor
+
+    spatial-cache:
+
+    handler-driver-gateway:
+      path: /v1/driver/track
+      method: POST
+      task_processor: main-task-processor
+
+    handler-matcher:
+      path: /v1/order/match
+      method: POST
+      task_processor: main-task-processor
+
+    handler-server-monitor:
+      path: /metrics
+      method: GET
+      task_processor: main-task-processor
+      monitor-handler: false
+
+    handler-order-finish:
+      path: /v1/order/finish
+      method: POST
+      task_processor: main-task-processor
+
+    postgres-db:
+      dbconnection#env: DB_CONNECTION
+      blocking_task_processor: fs-task-processor
+      dns_resolver: async
+      sync-start: true
