@@ -9,10 +9,20 @@ on:
 jobs:
   build-and-verify:
     runs-on: ubuntu-latest
+    env:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: taxi_db
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Create .env file
+        run: |
+          echo "POSTGRES_USER=$POSTGRES_USER" > .env
+          echo "POSTGRES_PASSWORD=$POSTGRES_PASSWORD" >> .env
+          echo "POSTGRES_DB=$POSTGRES_DB" >> .env
 
       - name: Start services (builds automatically)
         run: docker compose up -d
@@ -28,4 +38,3 @@ jobs:
       - name: Print backend logs on failure
         if: failure()
         run: docker compose logs taxi-backend
-  
