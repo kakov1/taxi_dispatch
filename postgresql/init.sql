@@ -19,3 +19,7 @@ CREATE TABLE IF NOT EXISTS orders (
 );
 
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status) WHERE status = 'searching';
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active_order_per_driver ON orders(driver_id) WHERE status = 'assigned';
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active_order_per_user ON orders(user_id) WHERE status = 'assigned';

@@ -1,14 +1,18 @@
 #pragma once
+
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
+
 #include <userver/components/loggable_component_base.hpp>
 #include <userver/engine/shared_mutex.hpp>
+#include <userver/storages/postgres/cluster.hpp>
 #include <userver/utils/periodic_task.hpp>
 #include <userver/utils/statistics/entry.hpp>
 #include <userver/utils/statistics/writer.hpp>
-#include <vector>
 
 namespace taxi::geo {
 
@@ -42,8 +46,10 @@ private:
 
   std::array<std::unique_ptr<IndexShard>, kNumShards> index_shards_;
   std::array<std::unique_ptr<GridShard>, kGridShards> grid_shards_;
+
   userver::utils::PeriodicTask gc_task_;
   userver::utils::statistics::Entry statistics_holder_;
+  userver::storages::postgres::ClusterPtr pg_cluster_;
 
   CellId GetCellIndex(double lat, double lon) const;
   std::vector<CellId> GetCellsInRadius(double lat, double lon,
@@ -55,15 +61,21 @@ private:
 
 public:
   static constexpr std::string_view kName = "spatial-cache";
+
   SpatialCache(const userver::components::ComponentConfig &config,
                const userver::components::ComponentContext &context);
   ~SpatialCache() override;
-  void UpdateDriverPosition(const std::string &driver_id, double lat,
-                            double lon);
+
+  void UpdateDriverPosition(
+      const std::string &driver_id, double lat, double lon,
+      std::optional<std::chrono::steady_clock::time_point> tp = std::nullopt);
   std::vector<std::shared_ptr<const DriverInfo>>
   GetDriversNearby(double lat, double lon, double radius_km) const;
-  void AddDriver(const std::string &driver_id, double lat, double lon);
+
+  void AddDriver(
+      const std::string &driver_id, double lat, double lon,
+      std::optional<std::chrono::steady_clock::time_point> tp = std::nullopt);
   void RemoveDriver(const std::string &driver_id);
 };
 
-} // namespace taxi::geo
+}

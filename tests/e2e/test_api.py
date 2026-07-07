@@ -92,6 +92,7 @@ def test_order_lifecycle():
             "lon": 50.0,
         },
     )
+
     response = requests.post(
         f"{BASE_URL}/v1/order/match",
         json={"lat": 50.0, "lon": 50.0, "user_id": user_id},
@@ -109,6 +110,7 @@ def test_order_lifecycle():
 def test_finish_trip():
     lat, lon = 60.0, 40.0
     user_id = "66666666-6666-6666-6666-666666666666"
+
     requests.post(
         f"{BASE_URL}/v1/driver/track",
         json={

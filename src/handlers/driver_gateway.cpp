@@ -1,4 +1,7 @@
 #include "driver_gateway.hpp"
+
+#include <optional>
+
 #include <userver/components/component_context.hpp>
 #include <userver/formats/json/value_builder.hpp>
 #include <userver/server/handlers/exceptions.hpp>
@@ -18,14 +21,16 @@ userver::formats::json::Value DriverGateway::HandleRequestJsonThrow(
     const userver::server::http::HttpRequest &,
     const userver::formats::json::Value &request_body,
     userver::server::request::RequestContext &) const {
-
   std::string driver_id, name, car_plate;
   double lat = 0.0, lon = 0.0;
 
   try {
     driver_id = request_body["driver_id"].As<std::string>();
-    name = request_body["name"].As<std::string>("Unknown Driver");
-    car_plate = request_body["car_plate"].As<std::string>("Unknown Plate");
+    name = request_body["name"].As<std::optional<std::string>>().value_or(
+        "Unknown Driver");
+    car_plate =
+        request_body["car_plate"].As<std::optional<std::string>>().value_or(
+            "Unknown Plate");
     lat = request_body["lat"].As<double>();
     lon = request_body["lon"].As<double>();
   } catch (const std::exception &e) {
@@ -44,8 +49,10 @@ userver::formats::json::Value DriverGateway::HandleRequestJsonThrow(
       ON CONFLICT (id) DO UPDATE
       SET last_lat = EXCLUDED.last_lat,
           last_lon = EXCLUDED.last_lon,
-          status = CASE WHEN drivers.status != 'busy' THEN 'active' ELSE drivers.status END
-      RETURNING id, status
+          name = EXCLUDED.name,
+          car_plate = EXCLUDED.car_plate,
+          status = CASE WHEN drivers.status = 'busy' THEN 'busy' ELSE 'active' END
+      RETURNING status
   )~";
 
   auto res = pg_cluster_->Execute(

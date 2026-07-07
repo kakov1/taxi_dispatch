@@ -1,24 +1,14 @@
 #include "matcher.hpp"
-#include <cmath>
+
+#include "geo_utils.hpp"
+
+#include <algorithm>
 #include <limits>
-#include <numbers>
+#include <optional>
+
 #include <userver/components/component_context.hpp>
 #include <userver/formats/json.hpp>
 #include <userver/server/handlers/exceptions.hpp>
-
-namespace {
-double GetHaversineDistance(double lat1, double lon1, double lat2,
-                            double lon2) {
-  constexpr double kEarthRadiusKm = 6371.0;
-  auto to_rad = [](double deg) { return deg * std::numbers::pi / 180.0; };
-  double d_lat = to_rad(lat2 - lat1);
-  double d_lon = to_rad(lon2 - lon1);
-  double a = std::pow(std::sin(d_lat / 2), 2) +
-             std::cos(to_rad(lat1)) * std::cos(to_rad(lat2)) *
-                 std::pow(std::sin(d_lon / 2), 2);
-  return 2 * kEarthRadiusKm * std::asin(std::sqrt(a));
-}
-} // namespace
 
 namespace taxi::api {
 
@@ -29,7 +19,6 @@ Matcher::Matcher(const userver::components::ComponentConfig &config,
           context.FindComponent<userver::components::Postgres>("postgres-db")
               .GetCluster()),
       spatial_cache_(context.FindComponent<geo::SpatialCache>()) {
-
   cleanup_task_.Start("order-cleanup", {std::chrono::seconds(60)},
                       [this] { DoCleanup(); });
 }
@@ -46,9 +35,20 @@ void Matcher::DoCleanup() {
 
   for (auto row : res) {
     auto driver_id = row.As<std::string>();
-    pg_cluster_->Execute(userver::storages::postgres::ClusterHostType::kMaster,
-                         "UPDATE drivers SET status = 'active' WHERE id = $1",
-                         driver_id);
+
+    auto driver_res = pg_cluster_->Execute(
+        userver::storages::postgres::ClusterHostType::kMaster,
+        "UPDATE drivers SET status = 'active' WHERE id = $1 "
+        "RETURNING last_lat, last_lon",
+        driver_id);
+
+    if (!driver_res.IsEmpty()) {
+      auto lat = driver_res[0]["last_lat"].As<std::optional<double>>();
+      auto lon = driver_res[0]["last_lon"].As<std::optional<double>>();
+      if (lat && lon) {
+        spatial_cache_.UpdateDriverPosition(driver_id, *lat, *lon);
+      }
+    }
   }
 }
 
@@ -56,7 +56,6 @@ userver::formats::json::Value Matcher::HandleRequestJsonThrow(
     const userver::server::http::HttpRequest &request,
     const userver::formats::json::Value &request_body,
     userver::server::request::RequestContext &) const {
-
   double user_lat = 0.0, user_lon = 0.0;
   std::string user_id;
 
@@ -89,8 +88,7 @@ userver::formats::json::Value Matcher::HandleRequestJsonThrow(
     return response.ExtractValue();
   }
 
-  auto drivers = spatial_cache_.GetDriversNearby(user_lat, user_lon, 3.0);
-
+  auto drivers = spatial_cache_.GetDriversNearby(user_lat, user_lon, 10.0);
   if (drivers.empty()) {
     request.SetResponseStatus(userver::server::http::HttpStatus::kNotFound);
     return userver::formats::json::MakeObject("error", "No drivers nearby");
@@ -98,9 +96,10 @@ userver::formats::json::Value Matcher::HandleRequestJsonThrow(
 
   std::vector<std::pair<double, std::shared_ptr<const geo::DriverInfo>>>
       sorted_drivers;
+
   for (auto &&driver : drivers) {
     sorted_drivers.emplace_back(
-        GetHaversineDistance(user_lat, user_lon, driver->lat, driver->lon),
+        geo::GetHaversineDistance(user_lat, user_lon, driver->lat, driver->lon),
         driver);
   }
 
@@ -117,7 +116,6 @@ userver::formats::json::Value Matcher::HandleRequestJsonThrow(
     auto update_res = trx.Execute("UPDATE drivers SET status = 'busy' WHERE id "
                                   "= $1 AND status = 'active' RETURNING id",
                                   driver->id);
-
     if (!update_res.IsEmpty()) {
       assigned_driver = driver;
       final_distance = dist;
@@ -135,10 +133,19 @@ userver::formats::json::Value Matcher::HandleRequestJsonThrow(
   auto order_res = trx.Execute(
       "INSERT INTO orders (id, user_id, driver_id, start_lat, start_lon, "
       "status) VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, 'assigned') "
+      "ON CONFLICT (user_id) WHERE status = 'assigned' DO NOTHING "
       "RETURNING id::text",
       user_id, assigned_driver->id, user_lat, user_lon);
 
+  if (order_res.IsEmpty()) {
+    trx.Rollback();
+    request.SetResponseStatus(userver::server::http::HttpStatus::kConflict);
+    return userver::formats::json::MakeObject(
+        "error", "User already has an active order");
+  }
+
   auto order_id = order_res.AsSingleRow<std::string>();
+
   trx.Commit();
 
   spatial_cache_.RemoveDriver(assigned_driver->id);
